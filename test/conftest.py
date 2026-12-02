@@ -27,6 +27,7 @@ class MockController(ControllerBase):
         self.game_config: GameConfig = game_config
         self.standard_width: int = standard_width
         self.standard_height: int = standard_height
+        self.screenshot_method: str = "fixture"
         self.mock_screenshot: MatLike = None
 
     def click(self, pos: Point = None, press_time: float = 0, pc_alt: bool = False, gamepad_key: str | None = None) -> bool:

@@ -606,6 +606,7 @@ class TestFetchProgressRemoteCallbacks:
     def git_service(self) -> GitService:
         env_config = SimpleNamespace(
             git_branch='main',
+            custom_git_branch=True,
             git_remote='origin',
             repository_url=GITHUB_REPOSITORY.url,
             last_repository_url='',
@@ -694,6 +695,7 @@ class TestFetchProgressRemoteCallbacks:
         assert target_commit_id == commit_id
         env_config = SimpleNamespace(
             git_branch='main',
+            custom_git_branch=True,
             git_remote='origin',
             repository_url=GITHUB_REPOSITORY.url,
             last_repository_url='',
@@ -745,6 +747,7 @@ class TestFetchProgressRemoteCallbacks:
         pygit2.init_repository(str(target_path))
         env_config = SimpleNamespace(
             git_branch='main',
+            custom_git_branch=True,
             git_remote='origin',
             repository_url=GITHUB_REPOSITORY.url,
             last_repository_url='',
@@ -1183,7 +1186,7 @@ class TestFetchProgressRemoteCallbacks:
     ) -> None:
         repo_path = tmp_path / 'repo'
         pygit2.init_repository(str(repo_path))
-        env_config = SimpleNamespace(git_branch='main')
+        env_config = SimpleNamespace(git_branch='main', custom_git_branch=True)
         git_service = GitService(
             env_config,
             create_repo_config(),

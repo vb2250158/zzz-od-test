@@ -42,10 +42,12 @@ def _plan(
     plan_id: str | None = None,
     skipped: bool = False,
     name: str = '调查专项',
+    agent: bool = False,
 ) -> ChargePlanItem:
     """造一个 ``ChargePlanItem``;``plan_id`` 给定则用给定值,否则由 ``__post_init__`` 自动生成。"""
     return ChargePlanItem(
         mission_name=name,
+        mission_type_name='代理人方案培养' if agent else '基础材料',
         run_times=run_times,
         plan_times=plan_times,
         plan_id=plan_id,
@@ -71,12 +73,12 @@ def test_reset_plans_all_zero_plan_times_is_noop() -> None:
     config.save.assert_not_called()
 
 
-def test_reset_plans_all_skipped_is_noop() -> None:
-    """全部 skipped:eligible 为空 → 早返,不扣减、不 save。"""
-    config = _make_config(plans=[_plan(run_times=2, skipped=True, plan_id='a')])
+def test_reset_plans_all_skipped_agents_clear_counts() -> None:
+    """全部是已跳过的代理人计划时清零，写入一次。"""
+    config = _make_config(plans=[_plan(run_times=2, skipped=True, plan_id='a', agent=True)])
     config.reset_plans()
-    assert config.plan_list[0].run_times == 2
-    config.save.assert_not_called()
+    assert config.plan_list[0].run_times == 0
+    config.save.assert_called_once()
 
 
 def test_reset_plans_with_incomplete_does_nothing() -> None:
@@ -92,14 +94,14 @@ def test_reset_plans_with_incomplete_does_nothing() -> None:
 
 
 def test_reset_plans_all_complete_equal_subtracts_to_zero() -> None:
-    """全部完成且相等 → 逐轮扣到 0(每轮 save),最终终止、不死循环。"""
+    """全部完成且相等 → 逐轮扣到 0（最终保存一次）,最终终止、不死循环。"""
     config = _make_config(plans=[
         _plan(run_times=2, plan_times=1, plan_id='a'),
         _plan(run_times=2, plan_times=1, plan_id='b'),
     ])
     config.reset_plans()
     assert [p.run_times for p in config.plan_list] == [0, 0]
-    assert config.save.call_count == 2
+    config.save.assert_called_once()
 
 
 def test_reset_plans_mixed_subtracts_until_min_below_plan_times() -> None:
@@ -112,14 +114,14 @@ def test_reset_plans_mixed_subtracts_until_min_below_plan_times() -> None:
     assert [p.run_times for p in config.plan_list] == [2, 0]
 
 
-def test_reset_plans_skipped_not_subtracted() -> None:
-    """skipped 项不进 eligible,不被扣减;只扣 eligible 的(B 从 2→0,A 保持 5)。"""
+def test_reset_plans_clears_skipped_agent_and_rolls_over_regular_plan() -> None:
+    """未跳过计划进入下一轮后，清零已跳过的代理人计划。"""
     config = _make_config(plans=[
-        _plan(run_times=5, plan_times=1, skipped=True, plan_id='a'),
+        _plan(run_times=5, plan_times=1, skipped=True, plan_id='a', agent=True),
         _plan(run_times=2, plan_times=1, plan_id='b'),
     ])
     config.reset_plans()
-    assert config.plan_list[0].run_times == 5  # skipped 原样
+    assert config.plan_list[0].run_times == 0
     assert config.plan_list[1].run_times == 0
 
 
@@ -216,13 +218,15 @@ def test_all_plan_finished_some_incomplete_is_false() -> None:
     assert config.all_plan_finished() is False
 
 
-def test_all_plan_finished_ignores_skipped() -> None:
-    """skipped 项不参与判定:skipped 未完成 + 其余完成 → True。"""
+def test_all_plan_finished_ignores_only_skipped_agents() -> None:
+    """跳过的代理人计划不影响完成判定，普通计划仍按次数判定。"""
     config = _make_config(plans=[
-        _plan(run_times=0, plan_times=1, skipped=True, plan_id='a'),
+        _plan(run_times=0, plan_times=1, skipped=True, plan_id='a', agent=True),
         _plan(run_times=1, plan_times=1, plan_id='b'),
     ])
     assert config.all_plan_finished() is True
+    config.plan_list[0].mission_type_name = '基础材料'
+    assert config.all_plan_finished() is False
 
 
 # ---------- add_plan_run_times ----------

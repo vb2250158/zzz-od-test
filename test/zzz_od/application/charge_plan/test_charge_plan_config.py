@@ -42,12 +42,12 @@ def _plan(
     plan_id: str | None = None,
     skipped: bool = False,
     name: str = '调查专项',
-    agent: bool = False,
+    mission_type: str = '基础材料',
 ) -> ChargePlanItem:
     """造一个 ``ChargePlanItem``;``plan_id`` 给定则用给定值,否则由 ``__post_init__`` 自动生成。"""
     return ChargePlanItem(
         mission_name=name,
-        mission_type_name='代理人方案培养' if agent else '基础材料',
+        mission_type_name=mission_type,
         run_times=run_times,
         plan_times=plan_times,
         plan_id=plan_id,
@@ -73,9 +73,11 @@ def test_reset_plans_all_zero_plan_times_is_noop() -> None:
     config.save.assert_not_called()
 
 
-def test_reset_plans_all_skipped_agents_clear_counts() -> None:
-    """全部是已跳过的代理人计划时清零，写入一次。"""
-    config = _make_config(plans=[_plan(run_times=2, skipped=True, plan_id='a', agent=True)])
+def test_reset_plans_all_skipped_agent_zeroed() -> None:
+    """全部为跳过的代理人计划:eligible 为空 → 代理人计划清零进新一轮,save 一次。"""
+    config = _make_config(plans=[
+        _plan(run_times=2, skipped=True, mission_type='代理人方案培养', plan_id='a'),
+    ])
     config.reset_plans()
     assert config.plan_list[0].run_times == 0
     config.save.assert_called_once()
@@ -94,14 +96,14 @@ def test_reset_plans_with_incomplete_does_nothing() -> None:
 
 
 def test_reset_plans_all_complete_equal_subtracts_to_zero() -> None:
-    """全部完成且相等 → 逐轮扣到 0（最终保存一次）,最终终止、不死循环。"""
+    """全部完成且相等 → 逐轮扣到 0,最终终止、不死循环;重置结束统一 save 一次。"""
     config = _make_config(plans=[
         _plan(run_times=2, plan_times=1, plan_id='a'),
         _plan(run_times=2, plan_times=1, plan_id='b'),
     ])
     config.reset_plans()
     assert [p.run_times for p in config.plan_list] == [0, 0]
-    config.save.assert_called_once()
+    assert config.save.call_count == 1
 
 
 def test_reset_plans_mixed_subtracts_until_min_below_plan_times() -> None:
@@ -114,14 +116,25 @@ def test_reset_plans_mixed_subtracts_until_min_below_plan_times() -> None:
     assert [p.run_times for p in config.plan_list] == [2, 0]
 
 
-def test_reset_plans_clears_skipped_agent_and_rolls_over_regular_plan() -> None:
-    """未跳过计划进入下一轮后，清零已跳过的代理人计划。"""
+def test_reset_plans_skipped_agent_not_subtracted() -> None:
+    """跳过的代理人计划不进 eligible:不被逐轮扣减(在池里 5 会扣到 3),进新一轮时直接清零为 0;B 正常扣到 0。"""
     config = _make_config(plans=[
-        _plan(run_times=5, plan_times=1, skipped=True, plan_id='a', agent=True),
+        _plan(run_times=5, plan_times=1, skipped=True, mission_type='代理人方案培养', plan_id='a'),
         _plan(run_times=2, plan_times=1, plan_id='b'),
     ])
     config.reset_plans()
-    assert config.plan_list[0].run_times == 0
+    assert config.plan_list[0].run_times == 0  # 清零,不是逐轮扣减的 3
+    assert config.plan_list[1].run_times == 0
+
+
+def test_reset_plans_skipped_non_agent_still_subtracted() -> None:
+    """跳过的非代理人计划照常进 eligible:A(skipped, 5) 与 B(2) 逐轮扣减到 A=3、B=0。"""
+    config = _make_config(plans=[
+        _plan(run_times=5, plan_times=1, skipped=True, plan_id='a'),
+        _plan(run_times=2, plan_times=1, plan_id='b'),
+    ])
+    config.reset_plans()
+    assert config.plan_list[0].run_times == 3
     assert config.plan_list[1].run_times == 0
 
 
@@ -218,14 +231,21 @@ def test_all_plan_finished_some_incomplete_is_false() -> None:
     assert config.all_plan_finished() is False
 
 
-def test_all_plan_finished_ignores_only_skipped_agents() -> None:
-    """跳过的代理人计划不影响完成判定，普通计划仍按次数判定。"""
+def test_all_plan_finished_ignores_skipped_agent() -> None:
+    """只有跳过的代理人计划不参与判定:skipped 代理人未完成 + 其余完成 → True。"""
     config = _make_config(plans=[
-        _plan(run_times=0, plan_times=1, skipped=True, plan_id='a', agent=True),
+        _plan(run_times=0, plan_times=1, skipped=True, mission_type='代理人方案培养', plan_id='a'),
         _plan(run_times=1, plan_times=1, plan_id='b'),
     ])
     assert config.all_plan_finished() is True
-    config.plan_list[0].mission_type_name = '基础材料'
+
+
+def test_all_plan_finished_counts_skipped_non_agent() -> None:
+    """跳过的非代理人计划仍参与判定:未完成 → False。"""
+    config = _make_config(plans=[
+        _plan(run_times=0, plan_times=1, skipped=True, plan_id='a'),
+        _plan(run_times=1, plan_times=1, plan_id='b'),
+    ])
     assert config.all_plan_finished() is False
 
 

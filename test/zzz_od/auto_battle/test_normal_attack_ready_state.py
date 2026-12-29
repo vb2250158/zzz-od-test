@@ -32,16 +32,19 @@ def _make_auto_battle_context() -> AutoBattleContext:
     # 本测试不初始化真实区域(check_btn_ban 一并 patch),只补上属性占位
     abc.area_btn_normal = MagicMock()
     abc.area_btn_ultimate = MagicMock()
+    abc.area_btn_switch = MagicMock()
     return abc
 
 
 def _patch_sub_checks(abc: AutoBattleContext):
     """patch 掉 check_battle_state 直接调用的本类方法(check_quick_assist 等)。"""
     return [
+        patch.object(abc, '_check_chain_bar', return_value=0),
         patch.object(abc, 'check_quick_assist'),
         patch.object(abc, 'check_switch_backup'),
         patch.object(abc, 'check_chain_attack'),
         patch.object(abc, 'check_btn_ban', return_value={}),
+        patch.object(abc, '_check_switch_cooldown'),
     ]
 
 

@@ -13,11 +13,13 @@
 §4.2 实现，但 happy-path 不会实际触发该恢复 click——由 :class:`TestOnClickInGating`
 专项单测直接覆盖，本流程不重复断言。
 
-不测 OpenGame/OpenAndEnterGame（写注册表 + 拉 exe，§5）——
+不调用真实窗口启动操作。受管入口仅从已确认的标题画面开始。
 ``is_game_window_ready=True`` 绕过框架注入的“检测游戏窗口→打开游戏”前置链。
 """
 
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import pytest
 from test.conftest import TestContext
@@ -33,7 +35,10 @@ from one_dragon.base.config.basic_game_config import TypeInputWay
 from one_dragon.base.config.game_account_config import GameRegionEnum
 from one_dragon.base.geometry.point import Point
 from one_dragon.envs.env_config import ScreenshotMethodEnum
+from zzz_od.application.one_dragon_app.zzz_one_dragon_app import ZOneDragonApp
+from zzz_od.operation.enter_game import enter_game
 from zzz_od.operation.enter_game.enter_game import EnterGame
+from zzz_od.operation.enter_game.open_and_enter_game import OpenAndEnterGame
 
 
 class _WatchedEnterGame(WatchdogOperationMixin, EnterGame):
@@ -146,6 +151,40 @@ class TestEnterGameFlow:
         assert fixture_controller.phase_idx == len(_build_phases()) - 1, (
             f'剧本未推进到末 phase：phase_idx={fixture_controller.phase_idx}'
         )
+
+    def test_managed_client_keeps_saved_login(
+        self, test_context: TestContext, fixture_controller: FixtureController, monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """已绑定窗口仍走标题页，沿用保存的登录，禁止重新输入凭据。"""
+        readers = []
+
+        class Watched(_WatchedEnterGame):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                assert self.readonly_navigation
+                self._init_watchdog()
+                readers.append(self)
+
+        fixture_controller.set_phases(_build_phases())
+        fixture_controller.game_win = SimpleNamespace(managed=True)
+        account = SimpleNamespace(game_region='cn', has_login_info=False)
+        monkeypatch.setattr(test_context, 'game_account_config', account)
+        monkeypatch.setattr(enter_game, 'EnterGame', Watched)
+        assert ZOneDragonApp._enter_ready_window(SimpleNamespace(ctx=test_context))
+        op = OpenAndEnterGame(test_context)
+        enter_running_state(test_context)
+        try:
+            with fast_sleep(op):
+                result = op.enter_game()
+        finally:
+            reset_running_state(test_context, op)
+            for reader in readers:
+                test_context.run_context.event_bus.unlisten_all_event(reader)
+        assert len(readers) == 1
+        assert result.is_success and result.data == 'attached'
+        assert fixture_controller.phase_idx == len(_build_phases()) - 1
+        assert len(fixture_controller.recorded_clicks) == 1
+        assert fixture_controller.click_hit_area('打开游戏', '点击进入游戏')
 
 
 def _fmt_clicks(clicks: list) -> str:

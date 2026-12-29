@@ -125,8 +125,8 @@ def test_describe_config_charge_plan_schema(monkeypatch):
     # restore_charge 有 enum options({label, value})
     rc = [f for f in result.set_fields if f['name'] == 'restore_charge'][0]
     assert 'options' in rc
-    assert len(rc['options']) == 4  # NONE/BACKUP_ONLY/ETHER_ONLY/BOTH
-    assert rc['options'][0] == {'label': '不使用', 'value': '不使用'}
+    restore_modes = ('不使用', '使用储蓄电量', '使用以太电池', '同时使用储蓄电量和以太电池', '仅补每日耗电任务')
+    assert rc['options'] == [{'label': mode, 'value': mode} for mode in restore_modes]
 
     # ro_fields 含 skip_plan
     assert 'skip_plan' in result.ro_fields

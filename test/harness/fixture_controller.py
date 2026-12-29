@@ -35,7 +35,7 @@ from one_dragon.envs.env_config import ScreenshotMethodEnum
 from test.conftest import MockController
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
     from types import ModuleType
 
     from test.conftest import TestContext
@@ -243,12 +243,15 @@ class FixtureController(MockController):
         press_time: float = 0,
         pc_alt: bool = False,
         gamepad_key: str | None = None,
+        before_input: Callable[[], bool] | None = None,
     ) -> bool:
         """记录 click，并按 ``on_click_in``/``on_action`` 推进。
 
         Returns:
             与 ``MockController`` 一致的 in-bounds 布尔（供框架判断点击是否成功）。
         """
+        if before_input is not None and not before_input():
+            return False
         if pos is not None:
             self.recorded_clicks.append(Point(int(pos.x), int(pos.y)))
             in_bounds = (

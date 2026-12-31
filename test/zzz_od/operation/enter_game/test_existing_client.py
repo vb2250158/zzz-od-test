@@ -2,6 +2,7 @@
 import os
 import subprocess
 from contextlib import nullcontext
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -33,6 +34,7 @@ def client(tmp_path, monkeypatch):
             monkeypatch.delenv(key)
 
     image = tmp_path / 'ZenlessZoneZero.exe'
+    image.touch()
     window = SimpleNamespace(_hWnd=12, title='绝区零', close=Mock())
     windows = [window]
     process = SimpleNamespace(pid=34, created=56)
@@ -62,6 +64,88 @@ def client(tmp_path, monkeypatch):
     ctx.run_context = Mock(is_context_stop=True)
     ctx.ocr = Mock()
     return SimpleNamespace(ctx=ctx, window=window, windows=windows, process=process, image=image)
+
+
+def _managed(client: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv('OK_MANAGER_SCRIPT_ID', 'zzz-od')
+    monkeypatch.setenv('OK_MANAGER_CLIENT_IMAGE', str(client.image))
+    monkeypatch.setenv('OK_MANAGER_CLIENT_PID', str(client.process.pid))
+    monkeypatch.setenv('OK_MANAGER_CLIENT_HWND', str(client.window._hWnd))
+    monkeypatch.setenv('OK_MANAGER_CLIENT_CREATED', str(client.process.created))
+
+
+@pytest.mark.parametrize('managed', [False, True])
+def test_client_alias_keeps_original_window(
+        client: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, managed: bool,
+) -> None:
+    if managed:
+        _managed(client, monkeypatch)
+    directory = client.image.parent / 'launcher'
+    directory.mkdir()
+    alias = directory / '..' / client.image.name
+    assert alias != client.image and alias.samefile(client.image)
+    client.ctx.game_account_config.game_path = str(alias)
+    controller = client.ctx.controller
+    assert controller.init_game_win()
+    assert controller.game_win.get_win() is client.window
+    assert controller.game_win.binding == (
+        client.window._hWnd, client.process.pid, client.process.created, client.image, managed,
+    )
+    assert client.ctx.game_account_config.game_path == str(alias)
+    client.process.pid += 1
+    assert not controller.is_game_window_ready
+
+
+@pytest.mark.parametrize('kind', ['missing', 'directory', 'copy', 'relative', 'handoff', 'other_pid'])
+def test_client_does_not_accept_similar_paths_or_processes(
+        client: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, kind: str,
+) -> None:
+    _managed(client, monkeypatch)
+    image: Path = client.image
+    configured = image
+    if kind == 'missing':
+        image.unlink()
+    elif kind == 'directory':
+        image.unlink()
+        image.mkdir()
+    elif kind == 'copy':
+        configured = image.parent / 'other' / image.name
+        configured.parent.mkdir()
+        configured.write_bytes(image.read_bytes())
+    elif kind == 'relative':
+        monkeypatch.chdir(image.parent)
+        configured = Path(image.name)
+    elif kind == 'handoff':
+        directory = image.parent / 'launcher'
+        directory.mkdir()
+        monkeypatch.setenv('OK_MANAGER_CLIENT_IMAGE', str(directory / '..' / image.name))
+    elif kind == 'other_pid':
+        client.process.pid += 1
+    client.ctx.game_account_config.game_path = str(configured)
+    assert not client.ctx.controller.init_game_win()
+
+
+def test_alias_rechecked_if_target_changes_during_lookup(
+        client: SimpleNamespace, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    directory = client.image.parent / 'launcher'
+    directory.mkdir()
+    alias = directory / '..' / client.image.name
+    client.ctx.game_account_config.game_path = str(alias)
+    check = Mock(return_value=False)
+    monkeypatch.setattr(Path, 'samefile', check)
+    assert not client.ctx.controller.init_game_win()
+    check.assert_any_call(client.image)
+
+
+def test_client_rechecks_file_identity_after_replacement(client: SimpleNamespace) -> None:
+    controller = client.ctx.controller
+    assert controller.init_game_win()
+    old = client.image.rename(client.image.with_suffix('.old'))
+    client.image.write_bytes(old.read_bytes())
+    assert not old.samefile(client.image)
+    assert not controller.is_game_window_ready
+    assert controller.game_win.get_win() is None
 
 
 def test_missing_client_never_launches(client, monkeypatch):
